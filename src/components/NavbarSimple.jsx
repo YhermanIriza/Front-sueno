@@ -1,38 +1,32 @@
 "use client";
-import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { Moon } from "lucide-react";
 
 export default function NavbarSimple() {
-  const router = useRouter();
-  const [showNavbar, setShowNavbar] = useState(true);
-  const [lastScrollY, setLastScrollY] = useState(0);
-
-  // 🔹 Mostrar / ocultar el navbar al hacer scroll
-  useEffect(() => {
-    const handleScroll = () => {
-      if (window.scrollY > lastScrollY) setShowNavbar(false);
-      else setShowNavbar(true);
-      setLastScrollY(window.scrollY);
-    };
-
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, [lastScrollY]);
-
   return (
-    <nav
-      className={`fixed top-4 left-1/2 -translate-x-1/2 transition-all duration-500 z-50
-        bg-sky-800/85 backdrop-blur-md border border-sky-700/40 rounded-full shadow-2xl
-        px-10 py-3 flex justify-between items-center w-[90%] max-w-6xl
-        ${showNavbar ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-16"}`}
-    >
-      <h1
-        onClick={() => router.push("/")}
-        className="text-xl md:text-2xl font-bold text-white cursor-pointer select-none hover:text-sky-200 transition"
-      >
-        Sleep<span className="text-sky-300">Tech 💤</span>
-      </h1>
-    </nav>
+    <header className="fixed top-0 left-0 right-0 z-50 bg-purple-950/30 backdrop-blur-md border-b border-purple-800/50">
+      <nav className="container mx-auto flex items-center justify-between px-6 py-4">
+        <Link href="/" className="flex items-center gap-2">
+          <Moon className="w-7 h-7 text-pink-500" />
+          <span className="font-bold text-2xl text-white">SueñoApp</span>
+        </Link>
+        <div className="flex items-center gap-4">
+          <Link
+            href="/login"
+            className="px-5 py-2 rounded-md font-medium transition-colors text-purple-200 hover:text-white hover:bg-white/10"
+          >
+            Iniciar Sesión
+          </Link>
+          <Link
+            href="/register"
+            className="px-5 py-2 rounded-md font-semibold transition-colors text-white bg-pink-600 hover:bg-pink-700"
+          >
+            Registrarse
+          </Link>
+        </div>
+      </nav>
+    </header>
   );
 }
+
 

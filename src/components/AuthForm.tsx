@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState } from "react"; // 💡 Corregido: 'useState' ya estaba importado
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { supabase } from "../lib/supabaseClient";
+import { useRouter } from "next/navigation"; // 💡 Movido para consistencia
 import { motion } from "framer-motion";
 import { Send } from "lucide-react";
+import ReCAPTCHA from "react-google-recaptcha";
+import { useAuth } from "@/context/AuthContext";
 
 export default function AuthForm({ type }) {
   const router = useRouter();
@@ -22,7 +23,9 @@ export default function AuthForm({ type }) {
 
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [recaptchaToken, setRecaptchaToken] = useState(null);
   const [loading, setLoading] = useState(false);
+  const { login } = useAuth(); // ✅ 2. Obtener la función de login del contexto
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -30,22 +33,11 @@ export default function AuthForm({ type }) {
 
   // 🔵 LOGIN CON GOOGLE
   const handleGoogleLogin = async () => {
-    setError("");
-    setMessage("");
-    setLoading(true);
-
-    try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: { redirectTo: "http://localhost:3000/dashboard" },
-      });
-
-      if (error) throw error;
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
+    // 💡 NOTA: La lógica de Supabase que causaba el bucle ha sido eliminada.
+    // Para que el login con Google funcione, primero se debe implementar
+    // el flujo OAuth2 en el backend (FastAPI). Una vez hecho, esta función
+    // deberá redirigir al endpoint correspondiente de tu API.
+    setError("El inicio de sesión con Google no está disponible en este momento.");
   };
 
   // 🟢 SUBMIT NORMAL (LOGIN Y REGISTRO)
@@ -55,6 +47,13 @@ export default function AuthForm({ type }) {
     setMessage("");
     setLoading(true);
 
+    // Validar que reCAPTCHA fue completado
+    if (!recaptchaToken) {
+      setError("Por favor, completa la verificación de reCAPTCHA.");
+      setLoading(false);
+      return;
+    }
+
     try {
       if (type === "register") {
         if (formData.password !== formData.confirmPassword) {
@@ -63,59 +62,62 @@ export default function AuthForm({ type }) {
           return;
         }
 
-        const { data, error: signUpError } = await supabase.auth.signUp({
-          email: formData.email,
-          password: formData.password,
-          options: {
-            data: {
-              name: formData.name,
-              age: formData.age,
-              phone: formData.phone,
-              gender: formData.gender,
-            },
-          },
+        // ⏪ RE-CORRECCIÓN: Se restaura el prefijo "/api" según la estructura probable del backend.
+        // Por favor, verifica la ruta exacta en la documentación /docs de tu API.
+        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/auth/register`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                name: formData.name,
+                age: parseInt(formData.age, 10),
+                email: formData.email,
+                phone: formData.phone,
+                gender: formData.gender,
+                password: formData.password,
+                recaptcha_token: recaptchaToken,
+                role_id: 2, // ✨ AÑADIDO: Campo requerido por el backend.
+            }),
         });
 
-        if (signUpError) throw signUpError;
+        const data = await response.json();
 
-        if (data.user) {
-          const { error: profileError } = await supabase.from("profiles").insert([
-            {
-              id: data.user.id,
-              name: formData.name,
-              age: parseInt(formData.age),
-              phone: formData.phone,
-              gender: formData.gender,
-            },
-          ]);
-
-          if (profileError) throw profileError;
+        if (!response.ok) {
+            throw new Error(data.detail || "Error al registrar el usuario.");
         }
 
-        // Auto login después del registro
-        const { error: signInError } = await supabase.auth.signInWithPassword({
-          email: formData.email,
-          password: formData.password,
-        });
+        // Si el registro es exitoso, muestra un mensaje y redirige al login
+        setMessage("¡Registro exitoso! Serás redirigido para iniciar sesión...");
+        setTimeout(() => {
+          router.push("/login");
+        }, 2000); // Redirige después de 2 segundos
 
-        if (signInError) throw signInError;
-
-        router.push("/dashboard");
       } else {
-        // LOGIN NORMAL
-        const { error } = await supabase.auth.signInWithPassword({
-          email: formData.email,
-          password: formData.password,
+        // ❌ Lógica anterior de Supabase eliminada.
+        // ✅ NUEVA LÓGICA: Llamada a tu API de FastAPI para login.
+        // ⏪ RE-CORRECCIÓN: Se restaura el prefijo "/api" para el login.
+        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                email: formData.email,
+                password: formData.password,
+                recaptcha_token: recaptchaToken,
+            }),
         });
 
-        if (error) throw error;
+        const data = await response.json();
 
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        if (!response.ok) {
+            // Si la API devuelve un error (401, 422, etc.)
+            throw new Error(data.detail || "Error al iniciar sesión.");
+        }
 
-        router.push("/dashboard");
+        // ✅ 3. Usar la función de login del contexto
+        login(data.access_token, data.role);
       }
     } catch (err) {
-      setError(err.message);
+      // Muestra el mensaje de error de la API
+      setError(err.message || "Ocurrió un error inesperado.");
     } finally {
       setLoading(false);
     }
@@ -208,6 +210,15 @@ export default function AuthForm({ type }) {
 
         {error && <p className="text-red-500 text-sm">{error}</p>}
 
+        {/* Componente ReCAPTCHA */}
+        <div className="flex justify-center my-2">
+          <ReCAPTCHA
+            sitekey={process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY} // Debes añadir esta variable a tu .env.local
+            onChange={(token) => setRecaptchaToken(token)}
+            onExpired={() => setRecaptchaToken(null)}
+          />
+        </div>
+
         <motion.button
           whileHover={{ scale: 1.05 }}
           whileTap={{ scale: 0.98 }}
@@ -229,9 +240,9 @@ export default function AuthForm({ type }) {
         <motion.button
           whileHover={{ scale: 1.05 }}
           whileTap={{ scale: 0.98 }}
-          type="button"
           onClick={handleGoogleLogin}
-          className="bg-white text-gray-800 font-semibold py-3 rounded-lg w-full flex items-center justify-center gap-2 border border-gray-300 shadow mt-4 hover:shadow-lg transition-all"
+          type="button" // 💡 Cambiado a 'button' para evitar que envíe el formulario.
+          className="bg-gray-200 text-gray-500 cursor-not-allowed font-semibold py-3 rounded-lg w-full flex items-center justify-center gap-2 border border-gray-300 shadow mt-4 transition-all"
         >
           <img
             src="https://www.svgrepo.com/show/475656/google-color.svg"
@@ -265,7 +276,15 @@ export default function AuthForm({ type }) {
           </>
         )}
       </p>
+
+      {/* 💡 Sugerencia: Añadir enlace para recuperar contraseña */}
+      {type === "login" && (
+        <div className="mt-4 text-sm">
+          <Link href="/forgot-password" className="text-gray-500 hover:text-sky-600 hover:underline">
+            ¿Olvidaste tu contraseña?
+          </Link>
+        </div>
+      )}
     </motion.div>
   );
 }
-

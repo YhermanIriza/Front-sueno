@@ -1,7 +1,5 @@
-"use client";
-
-import AuthForm from "../../../components/AuthForm";
-import NavbarSimple from "../../../components/NavbarSimple";
+import AuthForm from "@/components/AuthForm";
+import NavbarSimple from "@/components/NavbarSimple";
 
 export default function RegisterPage() {
   return (
