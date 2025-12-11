@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { supabase } from "../../../lib/supabaseClient";
+import { useAuth } from "@/context/AuthContext";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   User,
@@ -25,96 +25,206 @@ import {
   Lock,
   Sparkles,
   Check,
+  AlertCircle,
 } from "lucide-react";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
 export default function ProfilePage() {
   const router = useRouter();
+  const { user: authUser, loading: authLoading, logout: authLogout } = useAuth();
   const [userData, setUserData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
   const [formData, setFormData] = useState({});
   const [message, setMessage] = useState("");
-  const [activeTab, setActiveTab] = useState("profile"); // profile, stats, settings
+  const [activeTab, setActiveTab] = useState("profile");
+  const [error, setError] = useState(null);
 
-  // 🔹 Obtener usuario y perfil desde Supabase
+  // ✅ CARGAR PERFIL COMPLETO DESDE EL BACKEND
   useEffect(() => {
-    const fetchUser = async () => {
+    const loadUserProfile = async () => {
+      console.log('🔍 Profile - authLoading:', authLoading);
+      console.log('🔍 Profile - authUser:', authUser);
+      
+      if (authLoading) {
+        console.log('⏳ Esperando autenticación...');
+        return;
+      }
+
+      if (!authUser) {
+        console.log('❌ No hay usuario, redirigiendo a login');
+        router.push("/login");
+        return;
+      }
+
       try {
-        const { data, error } = await supabase.auth.getUser();
-        if (error || !data?.user) {
+        const token = localStorage.getItem('access_token');
+        
+        if (!token) {
+          console.error('❌ No hay token disponible');
           router.push("/login");
           return;
         }
+        
+        console.log('🔍 Cargando perfil desde backend...');
+        // 🔧 CORRECCIÓN: Cambiar de /api/user/profile a /api/auth/profile
+        console.log('📍 URL:', `${API_URL}/api/auth/profile`);
+        
+        const response = await fetch(`${API_URL}/api/auth/profile`, {
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+        });
 
-        const user = data.user;
+        console.log('📡 Response status:', response.status);
+        console.log('📡 Response ok:', response.ok);
 
-        const { data: profile, error: profileError } = await supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", user.id)
-          .single();
+        if (!response.ok) {
+          const errorText = await response.text();
+          console.error('❌ Error response:', errorText);
+          throw new Error(`Error ${response.status}: ${errorText}`);
+        }
 
-        if (profileError) console.warn("⚠️ Perfil no encontrado:", profileError.message);
+        const profileData = await response.json();
+        
+        console.log('✅ Perfil cargado desde backend:', profileData);
+        console.log('📋 Campos recibidos:', Object.keys(profileData));
 
+        // Construir objeto de usuario con todos los campos
         const info = {
-          id: user.id,
-          name: profile?.name || "Usuario sin nombre",
-          age: profile?.age || "",
-          email: user.email,
-          phone: profile?.phone || "",
-          gender: profile?.gender || "",
+          id: profileData.id || authUser.id,
+          name: profileData.name || authUser.name || authUser.email?.split('@')[0] || "Usuario",
+          age: profileData.age || "",
+          email: profileData.email || authUser.email,
+          phone: profileData.phone || "",
+          gender: profileData.gender || "",
         };
 
+        console.log('✅ userData configurado:', info);
         setUserData(info);
         setFormData(info);
+        setError(null);
       } catch (err) {
-        console.error("Error al cargar perfil:", err.message);
+        console.error('❌ Error cargando perfil:', err);
+        setError(err.message);
+        
+        // Si falla, usar datos básicos del authUser
+        const fallbackInfo = {
+          id: authUser.id,
+          name: authUser.name || authUser.email?.split('@')[0] || "Usuario",
+          age: "",
+          email: authUser.email,
+          phone: "",
+          gender: "",
+        };
+        
+        setUserData(fallbackInfo);
+        setFormData(fallbackInfo);
       } finally {
         setLoading(false);
       }
     };
 
-    fetchUser();
-  }, [router]);
+    loadUserProfile();
+  }, [authUser, authLoading, router]);
 
-  // 🔹 Cerrar sesión
+  // Cerrar sesión
   const handleLogout = async () => {
-    await supabase.auth.signOut();
+    await authLogout();
     router.push("/login");
   };
 
-  // 🔹 Manejar cambios en los inputs
+  // Manejar cambios en los inputs
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
-  // 🔹 Guardar cambios en Supabase
+  // ✅ GUARDAR CAMBIOS EN EL BACKEND
   const handleSave = async () => {
     try {
       setMessage("");
-      const { error } = await supabase
-        .from("profiles")
-        .update({
-          name: formData.name,
-          age: formData.age,
-          phone: formData.phone,
-          gender: formData.gender,
-        })
-        .eq("id", userData.id);
+      setError(null);
+      const token = localStorage.getItem('access_token');
 
-      if (error) throw error;
+      if (!token) {
+        throw new Error('No hay token de autenticación');
+      }
 
-      setUserData(formData);
+      // Preparar datos para enviar (sin el email)
+      const dataToSend = {
+        name: formData.name || null,
+        age: formData.age ? parseInt(formData.age) : null,
+        phone: formData.phone || null,
+        gender: formData.gender || null,
+      };
+
+      console.log('💾 Guardando cambios en backend...');
+      console.log('📤 Datos a enviar:', dataToSend);
+      // 🔧 CORRECCIÓN: Cambiar de /api/user/profile a /api/auth/profile
+      console.log('📍 URL:', `${API_URL}/api/auth/profile`);
+
+      const response = await fetch(`${API_URL}/api/auth/profile`, {
+        method: 'PUT',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(dataToSend),
+      });
+
+      console.log('📡 Response status:', response.status);
+      console.log('📡 Response ok:', response.ok);
+
+      if (!response.ok) {
+        let errorMessage = 'Error al actualizar perfil';
+        try {
+          const errorData = await response.json();
+          console.error('❌ Error data:', errorData);
+          errorMessage = errorData.detail || errorData.message || errorMessage;
+        } catch (e) {
+          const errorText = await response.text();
+          console.error('❌ Error text:', errorText);
+          errorMessage = errorText || errorMessage;
+        }
+        throw new Error(`${response.status}: ${errorMessage}`);
+      }
+
+      const result = await response.json();
+      console.log('✅ Respuesta del servidor:', result);
+
+      // ✅ CORRECCIÓN: Manejar la respuesta que tiene estructura {message, data}
+      const updatedProfile = result.data || result;
+
+      // Actualizar estado local con los datos actualizados
+      const updatedData = {
+        ...userData,
+        name: updatedProfile.name || dataToSend.name || userData.name,
+        age: updatedProfile.age || dataToSend.age || userData.age,
+        phone: updatedProfile.phone || dataToSend.phone || userData.phone,
+        gender: updatedProfile.gender || dataToSend.gender || userData.gender,
+      };
+
+      console.log('✅ Datos actualizados localmente:', updatedData);
+
+      setUserData(updatedData);
+      setFormData(updatedData);
       setIsEditing(false);
       setMessage("✅ Perfil actualizado correctamente.");
       
       setTimeout(() => setMessage(""), 3000);
     } catch (err) {
-      setMessage("❌ Error al actualizar perfil: " + err.message);
+      console.error('❌ Error al actualizar:', err);
+      const errorMsg = err.message || "Error desconocido";
+      setMessage(`❌ ${errorMsg}`);
+      setError(errorMsg);
+      
+      setTimeout(() => setMessage(""), 5000);
     }
   };
 
-  if (loading) {
+  if (authLoading || loading) {
     return (
       <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-900 via-purple-900 to-slate-800">
         <motion.div
@@ -130,7 +240,17 @@ export default function ProfilePage() {
   if (!userData) {
     return (
       <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-900 via-purple-900 to-slate-800">
-        <p className="text-white text-xl">Error al cargar los datos del perfil.</p>
+        <div className="text-center">
+          <AlertCircle className="w-16 h-16 text-red-400 mx-auto mb-4" />
+          <p className="text-white text-xl mb-2">Error al cargar los datos del perfil</p>
+          {error && <p className="text-red-400 text-sm">{error}</p>}
+          <button
+            onClick={() => router.push("/login")}
+            className="mt-4 px-6 py-3 bg-cyan-500 text-white rounded-xl"
+          >
+            Volver al login
+          </button>
+        </div>
       </main>
     );
   }
@@ -261,9 +381,10 @@ export default function ProfilePage() {
                       <label className="block text-gray-400 text-sm mb-2">Nombre completo</label>
                       <input
                         name="name"
-                        value={formData.name}
+                        value={formData.name || ""}
                         onChange={handleChange}
                         className="w-full p-4 rounded-xl bg-slate-700/50 border border-slate-600 text-white focus:outline-none focus:ring-2 focus:ring-cyan-500 transition"
+                        placeholder="Ingresa tu nombre"
                       />
                     </div>
 
@@ -273,16 +394,19 @@ export default function ProfilePage() {
                         <input
                           name="age"
                           type="number"
-                          value={formData.age}
+                          value={formData.age || ""}
                           onChange={handleChange}
                           className="w-full p-4 rounded-xl bg-slate-700/50 border border-slate-600 text-white focus:outline-none focus:ring-2 focus:ring-cyan-500 transition"
+                          placeholder="Edad"
+                          min="1"
+                          max="120"
                         />
                       </div>
                       <div>
                         <label className="block text-gray-400 text-sm mb-2">Género</label>
                         <select
                           name="gender"
-                          value={formData.gender}
+                          value={formData.gender || ""}
                           onChange={handleChange}
                           className="w-full p-4 rounded-xl bg-slate-700/50 border border-slate-600 text-white focus:outline-none focus:ring-2 focus:ring-cyan-500 transition"
                         >
@@ -298,9 +422,19 @@ export default function ProfilePage() {
                       <label className="block text-gray-400 text-sm mb-2">Teléfono</label>
                       <input
                         name="phone"
-                        value={formData.phone}
+                        value={formData.phone || ""}
                         onChange={handleChange}
                         className="w-full p-4 rounded-xl bg-slate-700/50 border border-slate-600 text-white focus:outline-none focus:ring-2 focus:ring-cyan-500 transition"
+                        placeholder="+57 300 123 4567"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-gray-400 text-sm mb-2">Email (no editable)</label>
+                      <input
+                        value={userData.email}
+                        disabled
+                        className="w-full p-4 rounded-xl bg-slate-700/30 border border-slate-600/50 text-gray-500 cursor-not-allowed"
                       />
                     </div>
 
@@ -320,6 +454,8 @@ export default function ProfilePage() {
                         onClick={() => {
                           setIsEditing(false);
                           setFormData(userData);
+                          setMessage("");
+                          setError(null);
                         }}
                         className="flex-1 p-4 rounded-xl bg-slate-700/50 text-gray-300 font-semibold hover:bg-slate-700 transition flex items-center justify-center gap-2"
                       >
@@ -364,15 +500,14 @@ export default function ProfilePage() {
                         : "bg-red-500/20 border border-red-500/30 text-red-400"
                     }`}
                   >
-                    {message.includes("✅") ? <Check className="w-5 h-5" /> : <X className="w-5 h-5" />}
-                    {message}
+                    {message.includes("✅") ? <Check className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
+                    <span className="text-sm">{message}</span>
                   </motion.div>
                 )}
               </div>
 
               {/* Logros y progreso */}
               <div className="space-y-6">
-                {/* Logros */}
                 <div className="p-8 rounded-3xl bg-gradient-to-br from-slate-800/90 to-slate-900/90 backdrop-blur-xl border border-white/10 shadow-2xl">
                   <h2 className="text-2xl font-bold text-white mb-6 flex items-center gap-3">
                     <Award className="w-7 h-7 text-yellow-400" />
@@ -394,35 +529,6 @@ export default function ProfilePage() {
                           <achievement.icon className="w-full h-full text-white" />
                         </div>
                         <p className="text-white font-semibold text-sm">{achievement.label}</p>
-                      </motion.div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Actividad reciente */}
-                <div className="p-8 rounded-3xl bg-gradient-to-br from-slate-800/90 to-slate-900/90 backdrop-blur-xl border border-white/10 shadow-2xl">
-                  <h2 className="text-2xl font-bold text-white mb-6 flex items-center gap-3">
-                    <TrendingUp className="w-7 h-7 text-cyan-400" />
-                    Actividad Reciente
-                  </h2>
-                  <div className="space-y-3">
-                    {[
-                      { action: "Completó 5 hábitos", time: "Hace 2 horas", color: "green" },
-                      { action: "Actualizó su perfil", time: "Hace 1 día", color: "blue" },
-                      { action: "Nueva racha de 3 días", time: "Hace 3 días", color: "purple" },
-                    ].map((activity, i) => (
-                      <motion.div
-                        key={i}
-                        initial={{ opacity: 0, x: -20 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        transition={{ delay: i * 0.1 }}
-                        className="flex items-center gap-3 p-3 rounded-xl bg-slate-700/30"
-                      >
-                        <div className={`w-2 h-2 rounded-full bg-${activity.color}-400`} />
-                        <div className="flex-1">
-                          <p className="text-white text-sm">{activity.action}</p>
-                          <p className="text-gray-500 text-xs">{activity.time}</p>
-                        </div>
                       </motion.div>
                     ))}
                   </div>

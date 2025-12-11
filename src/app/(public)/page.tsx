@@ -121,7 +121,7 @@ export default function Welcome() {
       </section>
 
       <footer className="py-8 text-center text-purple-300/60 text-sm border-t border-purple-800/50 bg-black/20">
-        © {new Date().getFullYear()} SleepTech &mdash; Todos los derechos reservados.
+        © {new Date().getFullYear()} SueñoAPP &mdash; Todos los derechos reservados.
       </footer>
     </main>
   );

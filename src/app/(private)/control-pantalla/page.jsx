@@ -26,7 +26,7 @@ import {
 
 /*
   ControlPantallaPage - Versión completa "todo en uno"
-  - Chat IA (requiere endpoint proxy /api/ai)
+  - Chat IA (requiere endpoint proxy /api/chatbot/ask)
   - Generación PDF (html2pdf.js)
   - Scoring 0-100 con barra animada
   - Seguimiento semanal (guardar entradas en estado)
@@ -174,7 +174,7 @@ export default function ControlPantallaPage() {
     setWeeklyData([]);
   };
 
-  // ---- CHAT IA ----
+  // ---- CHAT IA (CORREGIDO PARA GEMINI) ----
   const sendChatMessage = async () => {
     if (!chatInput.trim()) return;
     const txt = chatInput.trim();
@@ -189,24 +189,44 @@ export default function ControlPantallaPage() {
         ? `Usuario de ${age} años, ${screenTime}h pantalla/día${sleepHours ? `, ${sleepHours}h sueño` : ''}.`
         : "";
 
-      // NOTE: Este endpoint debe ser un proxy en tu backend que llame a Anthropic/OpenAI con la API key segura.
-      const res = await fetch("/api/ai", {
+      // ✅ CORRECCIÓN: Usar la ruta correcta del backend con Gemini
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/chatbot/ask`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { 
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${localStorage.getItem("token")}` // Si requiere auth
+        },
         body: JSON.stringify({
-          model: "claude-sonnet-4-20250514", // opcional, depende de tu backend
           prompt: `${context}\nResponde breve (máx 150 palabras) y con pasos prácticos:\nUsuario: ${txt}`
         })
       });
 
-      if (!res.ok) throw new Error("Error en el servidor AI");
+      // ✅ Mejor manejo de errores
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        console.error("❌ Error del servidor:", errorData);
+        throw new Error(errorData.detail || `Error ${res.status}`);
+      }
 
-      const { text } = await res.json(); // asumimos { text: '...' }
-      const assistantMsg = { role: "assistant", content: text || "Lo siento, no pude responder.", id: Date.now()+1 };
+      const data = await res.json();
+      console.log("✅ Respuesta del servidor:", data);
+
+      // ✅ CORRECCIÓN: Gemini devuelve { response: "..." }
+      const assistantMsg = { 
+        role: "assistant", 
+        content: data.response || "Lo siento, no pude responder.", 
+        id: Date.now() + 1 
+      };
       setChatMessages(prev => [...prev, assistantMsg]);
+
     } catch (err) {
-      console.error("Chat error:", err);
-      setChatMessages(prev => [...prev, { role: "assistant", content: "Hubo un error al contactar la IA.", id: Date.now()+2 }]);
+      console.error("❌ Error en chat:", err);
+      const errorMsg = {
+        role: "assistant",
+        content: `Error: ${err.message}. Por favor, intenta de nuevo.`,
+        id: Date.now() + 2
+      };
+      setChatMessages(prev => [...prev, errorMsg]);
     } finally {
       setIsChatLoading(false);
     }
@@ -220,7 +240,7 @@ export default function ControlPantallaPage() {
     }
   };
 
-  // ---- GENERAR INFORME IA ----
+  // ---- GENERAR INFORME IA (CORREGIDO PARA GEMINI) ----
   const generateAIReport = async () => {
     if (!validInputs()) {
       alert("Por favor completa edad y horas de pantalla correctamente antes de generar el informe.");
@@ -242,17 +262,28 @@ Incluye:
 Formato: secciones con títulos, emojis, y texto claro.
 `;
 
-      // Llamar al mismo proxy /api/ai
-      const res = await fetch("/api/ai", {
+      // ✅ CORRECCIÓN: Usar la ruta correcta del backend
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/chatbot/ask`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "claude-sonnet-4-20250514", prompt })
+        headers: { 
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${localStorage.getItem("token")}` // Si requiere auth
+        },
+        body: JSON.stringify({ prompt })
       });
 
-      if (!res.ok) throw new Error("Error generando informe IA");
+      // ✅ Mejor manejo de errores
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        console.error("❌ Error del servidor:", errorData);
+        throw new Error(errorData.detail || `Error ${res.status}`);
+      }
 
-      const data = await res.json(); // esperar { text: "..." }
-      const text = data.text || JSON.stringify(data);
+      const data = await res.json();
+      console.log("✅ Respuesta del informe:", data);
+
+      // ✅ CORRECCIÓN: Gemini devuelve { response: "..." }
+      const text = data.response || "No se pudo generar el informe.";
       setAiReport(text);
 
       // Evaluar score antes de mostrar (para que informe incluya score)
@@ -260,9 +291,10 @@ Formato: secciones con títulos, emojis, y texto claro.
 
       // Opcional: añadir entrada al historial semanal cuando se genera informe
       addWeeklyEntry();
+      
     } catch (err) {
-      console.error("Report error:", err);
-      alert("No se pudo generar el informe IA. Revisa el backend/proxy.");
+      console.error("❌ Error generando informe:", err);
+      alert(`No se pudo generar el informe IA: ${err.message}`);
     } finally {
       setIsGeneratingReport(false);
     }
@@ -340,7 +372,7 @@ Formato: secciones con títulos, emojis, y texto claro.
 
           <motion.div whileHover={{ y:-6 }} className="p-6 rounded-2xl bg-gradient-to-br from-purple-900/30 to-pink-800/30 backdrop-blur border border-pink-500/20">
             <Zap className="w-8 h-8 mb-3 text-pink-200" />
-            <h3 className="font-semibold text-pink-200 mb-2">Ritmo Circadiano</h3>_
+            <h3 className="font-semibold text-pink-200 mb-2">Ritmo Circadiano</h3>
             <p className="text-sm text-pink-100/80">La exposición nocturna altera tu reloj biológico y energía diurna.</p>
           </motion.div>
         </div>
@@ -548,7 +580,7 @@ Formato: secciones con títulos, emojis, y texto claro.
         {/* FOOTER */}
         <footer className="text-center text-sm text-blue-200 py-6">
           <div>Diseño Premium • Animaciones con Framer Motion • Iconos lucide-react</div>
-          <div className="text-xs text-blue-300 mt-2">Recuerda: mueve la llamada a Anthropic/OpenAI a un backend. No expongas tu API key en frontend.</div>
+          <div className="text-xs text-blue-300 mt-2">✅ Integración con Gemini API completada - Endpoint: /api/chatbot/ask</div>
         </footer>
       </div>
     </main>
